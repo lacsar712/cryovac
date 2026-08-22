@@ -9,6 +9,12 @@ import (
 )
 
 func (a *Application) SeedGauge(ctx context.Context, base, fore model.PressureTorr) error {
+	if err := a.gaugeBase.EnableFilament(ctx); err != nil {
+		return err
+	}
+	if err := a.gaugeFore.EnableFilament(ctx); err != nil {
+		return err
+	}
 	if _, err := a.gaugeBase.Sample(ctx, base); err != nil {
 		return err
 	}
