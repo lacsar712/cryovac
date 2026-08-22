@@ -3,6 +3,7 @@
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"github.com/lacsar712/cryovac/internal/alarm"
 	"github.com/lacsar712/cryovac/internal/bake"
@@ -36,9 +37,12 @@ type Application struct {
 	roughing *roughing.Controller
 	bake *bake.Controller
 	purge *purge.Coordinator
+	purgeSvc *purge.Service
 	journal *journal.Journal
 	alarms *alarm.Manager
 	telemetry *telemetry.Collector
+	activeMu sync.Mutex
+	activeCancel context.CancelFunc
 }
 
 func New(cfg config.Config, clk clock.ProcessClock) *Application {
@@ -59,12 +63,14 @@ func New(cfg config.Config, clk clock.ProcessClock) *Application {
 	ch := chamber.NewManager(chamberID, st, reader, rough)
 	bk := bake.NewController(clk, cfg.BakeSetpointC)
 	prg := purge.NewCoordinator(cfg, clk, pumps, cryo, machine, j)
+	reserve := purge.NewReserve(1000)
+	purgeSvc := purge.NewService(reserve, cfg.ChamberID)
 	tel := telemetry.NewCollector(clk, st, cfg.TelemetryEvery, 500)
 	em.OnTransition(func(ctx context.Context, status model.PumpStatus) error { st.UpdatePump(status); return nil })
 	return &Application{
 		cfg: cfg, clock: clk, store: st, chamber: ch, gaugeBase: gBase, gaugeFore: gFore, gauges: reader,
 		cryo: cryo, emitter: em, machine: machine, pumps: pumps, valves: valves, roughing: rough, bake: bk,
-		purge: prg, journal: j, alarms: alarms, telemetry: tel,
+		purge: prg, purgeSvc: purgeSvc, journal: j, alarms: alarms, telemetry: tel,
 	}
 }
 

@@ -58,6 +58,7 @@ func (a *Application) ValidateRegen(ctx context.Context) error {
 
 // EStop trips emergency stop across chamber and interlock subsystems.
 func (a *Application) EStop(ctx context.Context, reason string) {
+	a.cancelActive()
 	a.Operations().TripEStop(ctx, reason)
 	a.pumps.SetEStop(true)
 	a.alarms.TripEStop("app", reason)
@@ -82,6 +83,8 @@ func (a *Application) RegenProgress() float64 { return a.cryo.RegenProgress() }
 
 // HoldSatisfied reports whether the regen hold window has elapsed.
 func (a *Application) HoldSatisfied() bool { return a.purge.HoldSatisfied() }
+
+func (a *Application) MarkRegenHoldStart() { a.purge.MarkHoldStart() }
 
 // Idle returns true when the chamber is idle or at high vacuum without active roughing.
 func (a *Application) Idle(ctx context.Context) (bool, error) {

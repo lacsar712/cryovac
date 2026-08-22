@@ -17,6 +17,8 @@ func (a *Application) RequestRegen(ctx context.Context, req model.RegenRequest) 
 	state := a.chamber.State()
 	a.journal.Info("app", fmt.Sprintf("regen requested pump=%s", req.Pump))
 	a.purge.MarkHoldStart()
+	ctx, cancel := a.bindActive(ctx)
+	defer a.clearActive(cancel)
 	if err := a.purge.RunRegen(ctx, req, state); err != nil {
 		if errors.Is(err, purge.ErrInterlockDeny) {
 			a.alarms.Raise("regen_denied", model.SeverityWarn, "app", err.Error())
