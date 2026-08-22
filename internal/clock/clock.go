@@ -1,87 +1,55 @@
-// Package clock provides wall and process clocks for hold-open timing.
 package clock
 
 import (
-	"sync"
-	"sync/atomic"
+	"context"
 	"time"
 )
 
-// Clock abstracts time sources used by hold-open windows.
-type Clock interface {
+type ProcessClock interface {
 	Now() time.Time
 	Since(t time.Time) time.Duration
-	Advance(d time.Duration)
+	Until(t time.Time) time.Duration
+	After(d time.Duration) <-chan time.Time
+	Sleep(ctx context.Context, d time.Duration) error
 }
 
-// WallClock uses the system wall clock. Advance is a no-op.
-type WallClock struct{}
+type RealClock struct{}
 
-func (WallClock) Now() time.Time                  { return time.Now() }
-func (WallClock) Since(t time.Time) time.Duration { return time.Since(t) }
-func (WallClock) Advance(d time.Duration)         {}
+func NewReal() RealClock { return RealClock{} }
 
-// ProcessClock advances only when Advance is called, so wall-clock stalls
-// (operator pause / processing halt) do not alone close hold windows.
-type ProcessClock struct {
-	mu      sync.RWMutex
-	current time.Time
-	started time.Time
-	ticks   atomic.Int64
-}
+func (RealClock) Now() time.Time                         { return time.Now() }
+func (RealClock) Since(t time.Time) time.Duration        { return time.Since(t) }
+func (RealClock) Until(t time.Time) time.Duration        { return time.Until(t) }
+func (RealClock) After(d time.Duration) <-chan time.Time { return time.After(d) }
 
-// NewProcessClock starts at origin.
-func NewProcessClock(origin time.Time) *ProcessClock {
-	if origin.IsZero() {
-		origin = time.Unix(0, 0).UTC()
+func (RealClock) Sleep(ctx context.Context, d time.Duration) error {
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
 	}
-	return &ProcessClock{current: origin, started: origin}
 }
 
-// Now returns the process instant.
-func (c *ProcessClock) Now() time.Time {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.current
-}
+type ManualClock struct{ now time.Time }
 
-// Since returns duration from t to current process time.
-func (c *ProcessClock) Since(t time.Time) time.Duration {
-	return c.Now().Sub(t)
-}
+func NewManual(start time.Time) *ManualClock { return &ManualClock{now: start} }
 
-// Advance moves the process clock forward by d.
-func (c *ProcessClock) Advance(d time.Duration) {
-	if d <= 0 {
-		return
+func (m *ManualClock) Now() time.Time                         { return m.now }
+func (m *ManualClock) Since(t time.Time) time.Duration        { return m.now.Sub(t) }
+func (m *ManualClock) Until(t time.Time) time.Duration        { return t.Sub(m.now) }
+func (m *ManualClock) After(d time.Duration) <-chan time.Time { ch := make(chan time.Time, 1); ch <- m.now.Add(d); return ch }
+
+func (m *ManualClock) Sleep(ctx context.Context, d time.Duration) error {
+	m.now = m.now.Add(d)
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	default:
+		return nil
 	}
-	c.mu.Lock()
-	c.current = c.current.Add(d)
-	c.mu.Unlock()
-	c.ticks.Add(1)
 }
 
-// Set forces an absolute process instant (tests).
-func (c *ProcessClock) Set(t time.Time) {
-	c.mu.Lock()
-	c.current = t
-	c.mu.Unlock()
-}
-
-// Ticks returns how many Advance calls have been applied.
-func (c *ProcessClock) Ticks() int64 { return c.ticks.Load() }
-
-// StartedAt returns when the process clock was created.
-func (c *ProcessClock) StartedAt() time.Time {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.started
-}
-
-// Factory selects wall or process clock based on flag.
-func Factory(useProcess bool, origin time.Time) Clock {
-	if useProcess {
-		return NewProcessClock(origin)
-	}
-	return WallClock{}
-}
+func (m *ManualClock) Advance(d time.Duration) { m.now = m.now.Add(d) }

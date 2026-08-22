@@ -1,46 +1,26 @@
-async function fetchJSON(url, opts) {
-  const res = await fetch(url, opts);
+async function fetchJSON(path, opts) {
+  const res = await fetch(path, opts);
+  if (!res.ok) throw new Error(await res.text());
   return res.json();
 }
-
-function renderBays(chamber) {
-  const el = document.getElementById('bays');
-  el.innerHTML = '';
-  const bays = chamber.bays || {};
-  Object.entries(bays).forEach(([id, b]) => {
-    const div = document.createElement('div');
-    div.className = 'bay-card';
-    div.textContent = `${id}: mean=${b.meanM?.toFixed(2)}m setpoint=${b.setpointM?.toFixed(2)}m sensors=${b.sensorN}`;
-    el.appendChild(div);
-  });
+async function loadSnapshot() {
+  const data = await fetchJSON('/api/v1/snapshot');
+  const dl = document.getElementById('snapshot-data');
+  dl.innerHTML = '';
+  for (const [k, v] of Object.entries({Chamber:data.ID,Pressure:data.Pressure,Phase:data.Phase,GaugeOK:data.GaugeOK})) {
+    const dt = document.createElement('dt'); dt.textContent = k;
+    const dd = document.createElement('dd'); dd.textContent = String(v);
+    dl.append(dt, dd);
+  }
 }
-
-function renderAlarms(list) {
-  const ul = document.getElementById('alarms');
-  ul.innerHTML = '';
-  (list || []).forEach(a => {
-    const li = document.createElement('li');
-    li.textContent = `[${a.severity}] ${a.code}: ${a.message}`;
-    ul.appendChild(li);
-  });
-}
-
-async function refresh() {
-  const status = await fetchJSON('/v1/status');
-  document.getElementById('status').textContent = JSON.stringify(status, null, 2);
-  renderBays(status.chamber);
-  const alarms = await fetchJSON('/v1/alarms');
-  renderAlarms(alarms);
-}
-
-document.getElementById('btn-refresh').addEventListener('click', refresh);
-document.getElementById('btn-estop').addEventListener('click', async () => {
-  await fetchJSON('/v1/estop', { method: 'POST' });
-  refresh();
-});
-document.getElementById('btn-clear').addEventListener('click', async () => {
-  await fetchJSON('/v1/estop/clear', { method: 'POST' });
-  refresh();
-});
-
-refresh();
+document.getElementById('refresh-btn').onclick = () => loadSnapshot().catch(console.error);
+document.getElementById('regen-form').onsubmit = async (ev) => {
+  ev.preventDefault();
+  const body = Object.fromEntries(new FormData(ev.target).entries());
+  const status = document.getElementById('regen-status');
+  try {
+    await fetchJSON('/api/v1/regen', {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+    status.textContent = 'accepted';
+  } catch (e) { status.textContent = e.message; }
+};
+loadSnapshot().catch(console.error);

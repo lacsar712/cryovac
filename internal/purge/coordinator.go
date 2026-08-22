@@ -1,113 +1,67 @@
-// Package purge coordinates exclusive regen leases with defer-safe locking.
 package purge
 
 import (
 	"context"
 	"fmt"
-	"sync"
 	"time"
 
+	"github.com/lacsar712/cryovac/internal/clock"
+	"github.com/lacsar712/cryovac/internal/config"
 	"github.com/lacsar712/cryovac/internal/cryopump"
+	"github.com/lacsar712/cryovac/internal/fsm"
+	"github.com/lacsar712/cryovac/internal/interlock"
+	"github.com/lacsar712/cryovac/internal/journal"
 	"github.com/lacsar712/cryovac/internal/model"
 )
 
 type Coordinator struct {
-	mu      sync.Mutex
-	lease   *model.OperationLease
-	ttl     time.Duration
-	cryopump   *cryopump.Controller
-	purge   *Service
-	outlet  string
-	lastErr string
-	cycles  int
-	holds   int
+	cfg config.Config
+	clock clock.ProcessClock
+	pumps *interlock.Pumps
+	cryo *cryopump.Controller
+	machine *fsm.PumpMachine
+	journal *journal.Journal
+	holdStart time.Time
 }
 
-func NewCoordinator(ttl time.Duration, h *cryopump.Controller, purgeSvc *Service, outlet string) *Coordinator {
-	return &Coordinator{ttl: ttl, cryopump: h, purge: purgeSvc, outlet: outlet}
+func NewCoordinator(cfg config.Config, clk clock.ProcessClock, pumps *interlock.Pumps, cryo *cryopump.Controller, machine *fsm.PumpMachine, j *journal.Journal) *Coordinator {
+	return &Coordinator{cfg: cfg, clock: clk, pumps: pumps, cryo: cryo, machine: machine, journal: j}
 }
 
-func (c *Coordinator) RunRegen(ctx context.Context, cmd model.CryopumpCommand, flowCMS, headM float64) (model.CryopumpResult, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.holds++
-
-	if err := c.ensureLeaseLocked(cmd.OperationID, cmd.Operator, time.Now().UTC()); err != nil {
-		c.lastErr = err.Error()
-		return model.CryopumpResult{OperationID: cmd.OperationID, Phase: model.CryopumpAborted, Message: err.Error()}, err
+func (c *Coordinator) RunRegen(ctx context.Context, req model.RegenRequest, state model.ChamberState) error {
+	if v := c.pumps.Verdict(state, req.Pump); !v.Allowed {
+		return fmt.Errorf("%w: %s", ErrInterlockDeny, v.Reason)
 	}
-
-	select {
-	case <-ctx.Done():
-		c.clearLeaseLocked()
-		c.lastErr = ctx.Err().Error()
-		return model.CryopumpResult{
-			OperationID: cmd.OperationID, Phase: model.CryopumpAborted, Cancelled: true,
-			Message: "estop before purge", CompletedAt: time.Now().UTC(),
-		}, fmt.Errorf("regen cancelled: %w", ctx.Err())
-	default:
+	lease, err := c.pumps.Acquire(ctx, req.Pump, req.Operator)
+	if err != nil { return err }
+	defer lease.Release()
+	if err := c.waitHoldWindow(ctx); err != nil { return err }
+	if err := c.machine.Transition(ctx, model.EventStartRegen); err != nil { return err }
+	if err := c.cryo.Start(ctx); err != nil { return err }
+	if err := c.runPhases(ctx); err != nil {
+		_ = c.cryo.Abort(ctx)
+		_ = c.machine.Transition(ctx, model.EventAbort)
+		return err
 	}
-
-	if c.purge != nil {
-		_, err := c.purge.EnsureDelivery(ctx, model.PurgeRequest{
-			ChamberID: "", OutletID: c.outlet, FlowCMS: flowCMS, HeadM: headM,
-		})
-		if err != nil {
-			c.clearLeaseLocked()
-			c.lastErr = err.Error()
-			return model.CryopumpResult{
-				OperationID: cmd.OperationID, Phase: model.CryopumpAborted, Message: err.Error(),
-				CompletedAt: time.Now().UTC(),
-			}, fmt.Errorf("regen purge precheck: %w", err)
-		}
-	}
-
-	res, err := c.cryopump.Lift(ctx, cmd)
-	if err != nil {
-		c.clearLeaseLocked()
-		c.lastErr = err.Error()
-		return res, err
-	}
-	c.cycles++
-	c.clearLeaseLocked()
-	return res, nil
+	return c.machine.Transition(ctx, model.EventCooldownDone)
 }
 
-func (c *Coordinator) TryBusy() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.lease != nil && time.Now().Before(c.lease.Expires)
-}
-
-func (c *Coordinator) LastError() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.lastErr
-}
-
-func (c *Coordinator) Cycles() int {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.cycles
-}
-
-func (c *Coordinator) ensureLeaseLocked(id model.OperationID, holder string, now time.Time) error {
-	if c.lease != nil && now.Before(c.lease.Expires) && c.lease.OperationID != id {
-		return fmt.Errorf("operation lease held by %s until %s", c.lease.Holder, c.lease.Expires.Format(time.RFC3339))
+func (c *Coordinator) waitHoldWindow(ctx context.Context) error {
+	window := c.cfg.RegenHoldWindowDuration()
+	if c.holdStart.IsZero() { c.holdStart = c.clock.Now() }
+	if c.clock.Since(c.holdStart) < window {
+		if err := c.clock.Sleep(ctx, window-c.clock.Since(c.holdStart)); err != nil { return err }
 	}
-	if holder == "" {
-		holder = "system"
-	}
-	c.lease = &model.OperationLease{
-		OperationID: id, Holder: holder, Acquired: now, Expires: now.Add(c.ttl),
-	}
+	if c.clock.Since(c.holdStart) < window { return ErrHoldWindow }
 	return nil
 }
 
-func (c *Coordinator) clearLeaseLocked() { c.lease = nil }
-
-func (c *Coordinator) ForceExpire() {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.lease = nil
+func (c *Coordinator) runPhases(ctx context.Context) error {
+	if err := c.machine.Transition(ctx, model.EventWarmDone); err != nil { return err }
+	if err := c.cryo.AdvanceWarm(ctx); err != nil { return err }
+	if err := c.machine.Transition(ctx, model.EventPurgeDone); err != nil { return err }
+	if err := c.cryo.AdvancePurge(ctx); err != nil { return err }
+	return c.cryo.AdvanceCooldown(ctx)
 }
+
+func (c *Coordinator) MarkHoldStart() { c.holdStart = c.clock.Now() }

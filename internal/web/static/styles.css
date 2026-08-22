@@ -1,48 +1,5 @@
-:root {
-  --bg: #0b1a24;
-  --panel: #122636;
-  --text: #d8e8f0;
-  --accent: #3aa6c8;
-  --danger: #c44;
-  --muted: #7a9aad;
-}
-* { box-sizing: border-box; }
-body {
-  margin: 0;
-  font-family: system-ui, sans-serif;
-  background: var(--bg);
-  color: var(--text);
-}
-.top {
-  padding: 1rem 1.5rem;
-  border-bottom: 1px solid #1e3a4f;
-  background: #0e2230;
-}
-.brand { font-weight: 700; letter-spacing: 0.08em; color: var(--accent); }
-.tag { margin: 0.25rem 0 0; color: var(--muted); font-size: 0.9rem; }
-main { padding: 1rem 1.5rem; display: grid; gap: 1rem; max-width: 960px; }
-.panel {
-  background: var(--panel);
-  border: 1px solid #1e3a4f;
-  border-radius: 8px;
-  padding: 1rem;
-}
-pre { white-space: pre-wrap; font-size: 0.85rem; }
-.bays { display: grid; gap: 0.5rem; }
-.bay-card {
-  padding: 0.5rem 0.75rem;
-  background: #0e2230;
-  border-radius: 4px;
-  font-size: 0.85rem;
-}
-button {
-  margin-right: 0.5rem;
-  padding: 0.4rem 0.8rem;
-  border: 1px solid var(--accent);
-  background: transparent;
-  color: var(--text);
-  border-radius: 4px;
-  cursor: pointer;
-}
-button.danger { border-color: var(--danger); color: #faa; }
-#alarms { padding-left: 1.2rem; font-size: 0.85rem; }
+body { font-family: system-ui, sans-serif; background: #0f1419; color: #e6edf3; margin: 0; }
+main { display: grid; grid-template-columns: repeat(auto-fit,minmax(260px,1fr)); gap: 1rem; padding: 1rem; }
+.card { background: #1a2332; border: 1px solid #30363d; border-radius: 8px; padding: 1rem; }
+input { display: block; width: 100%; margin: 0.25rem 0 0.5rem; }
+button { background: #3d9eff; color: #fff; border: 0; padding: 0.5rem 1rem; border-radius: 4px; }

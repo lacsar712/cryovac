@@ -1,35 +1,24 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-  <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Cryovac — Gauge RoughValve Pump</title>
-  <link rel="stylesheet" href="styles.css" />
+  <meta charset="UTF-8">
+  <title>CryoVac Operator Panel</title>
+  <link rel="stylesheet" href="styles.css">
 </head>
 <body>
-  <header class="top">
-    <div class="brand">CRYOVAC</div>
-    <p class="tag">Hydroelectric gauge radial gate interlock</p>
-  </header>
+  <header><h1>CryoVac Chamber Control</h1></header>
   <main>
-    <section class="panel" id="status-panel">
-      <h1>Dam status</h1>
-      <pre id="status">loading…</pre>
+    <section class="card"><h2>Snapshot</h2><dl id="snapshot-data"></dl><button id="refresh-btn">Refresh</button></section>
+    <section class="card"><h2>Regeneration</h2>
+      <form id="regen-form">
+        <label>Pump <input name="pump" value="CRYO-1"></label>
+        <label>Operator <input name="operator"></label>
+        <label>Reason <input name="reason"></label>
+        <button type="submit">Request Regen</button>
+      </form>
+      <p id="regen-status"></p>
     </section>
-    <section class="panel">
-      <h2>Chamber bays</h2>
-      <div id="bays" class="bays"></div>
-    </section>
-    <section class="panel actions">
-      <h2>Controls</h2>
-      <button id="btn-refresh" type="button">Refresh</button>
-      <button id="btn-estop" type="button" class="danger">Emergency stop</button>
-      <button id="btn-clear" type="button">Clear E-stop</button>
-    </section>
-    <section class="panel">
-      <h2>Alarms</h2>
-      <ul id="alarms"></ul>
-    </section>
+    <section class="card"><h2>Journal</h2><ul id="journal-list"></ul></section>
   </main>
   <script src="app.js"></script>
 </body>
